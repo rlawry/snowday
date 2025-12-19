@@ -1,0 +1,1089 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>NWS Forecast: Native QPF Buckets</title>
+    <style>
+        :root {
+            color-scheme: dark;
+
+            --bg: #0b1622;
+            --panel: #142433;
+            --panel2: #10202f;
+            --border: #2b455a;
+            --text: #eaf2f3;
+            --muted: #b8cbd0;
+
+            --inputBg: rgba(20, 36, 51, 0.85);
+            --shadow: 0 18px 45px rgba(0, 0, 0, 0.35);
+        }
+
+        body {
+            margin: 0;
+            font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+            background:
+                radial-gradient(1200px 700px at 20% 10%, rgba(127, 183, 166, 0.20), transparent 55%),
+                radial-gradient(1000px 600px at 85% 30%, rgba(215, 180, 106, 0.12), transparent 60%),
+                var(--bg);
+            color: var(--text);
+        }
+
+        header {
+            padding: 14px 16px;
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            flex-wrap: wrap;
+            gap: 12px;
+            align-items: end;
+            background: linear-gradient(to bottom, rgba(20, 36, 51, 0.60), rgba(20, 36, 51, 0.15));
+            backdrop-filter: blur(6px);
+        }
+
+        .group {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+
+        label {
+            font-size: 12px;
+            color: var(--muted);
+        }
+
+        input,
+        select,
+        button {
+            background: var(--inputBg);
+            color: var(--text);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 10px 12px;
+            font-size: 14px;
+        }
+
+        button {
+            cursor: pointer;
+            box-shadow: 0 8px 18px rgba(0, 0, 0, 0.25);
+        }
+
+        button:disabled {
+            opacity: .6;
+            cursor: default;
+        }
+
+        .toggle {
+            display: flex;
+            gap: 8px;
+            align-items: center;
+            padding: 10px 12px;
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            background: rgba(20, 36, 51, 0.70);
+        }
+
+        .toggle input {
+            width: 16px;
+            height: 16px;
+        }
+
+        main {
+            padding: 16px;
+            max-width: 1280px;
+            margin: 0 auto;
+        }
+
+        .meta {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 12px;
+            margin: 10px 0 10px;
+            color: var(--muted);
+            font-size: 13px;
+        }
+
+        .legend {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+            align-items: center;
+            margin: 0 0 14px;
+            color: white;
+            font-size: 13px;
+        }
+
+        .swatch {
+            width: 12px;
+            height: 12px;
+            border-radius: 3px;
+            display: inline-block;
+            margin-right: 6px;
+            border: 1px solid #223040;
+        }
+
+        .card {
+            background: rgba(20, 36, 51, 0.72);
+            border: 1px solid var(--border);
+            border-radius: 16px;
+            padding: 12px;
+            box-shadow: var(--shadow);
+        }
+
+        .chartWrap {
+            position: relative;
+            height: 560px;
+        }
+
+        canvas {
+            display: block;
+            width: 100% !important;
+            height: 100% !important;
+        }
+
+        .error {
+            color: #ffb4b4;
+            white-space: pre-wrap;
+            margin-top: 10px;
+        }
+
+        code {
+            color: #cfe8ff;
+        }
+    </style>
+</head>
+
+<body>
+    <header>
+        <div class="group">
+            <label>Latitude</label>
+            <input id="lat" type="number" step="0.0001" value="43.6361" />
+        </div>
+        <div class="group">
+            <label>Longitude</label>
+            <input id="lon" type="number" step="0.0001" value="-75.3944" />
+        </div>
+
+        <div class="group">
+            <label>Horizon</label>
+            <select id="horizon">
+                <option value="full">Full forecast</option>
+                <option value="12">Next 12h</option>
+                <option value="24">Next 24h</option>
+                <option value="48" selected>Next 48h</option>
+                <option value="72">Next 72h</option>
+            </select>
+        </div>
+
+        <div class="group">
+            <label>Start offset</label>
+            <select id="offsetDays">
+                <option value="0" selected>Day 0</option>
+                <option value="1">Day 1</option>
+                <option value="2">Day 2</option>
+                <option value="3">Day 3</option>
+                <option value="4">Day 4</option>
+            </select>
+        </div>
+
+        <div class="toggle" title="Draw R/S/M above precip bars">
+            <input id="showGlyphs" type="checkbox" checked />
+            <label for="showGlyphs" style="margin:0;">Glyphs</label>
+        </div>
+
+        <div class="group">
+            <label>&nbsp;</label>
+            <button id="loadBtn">Load NWS</button>
+        </div>
+    </header>
+
+    <main>
+        <div class="meta" id="meta"></div>
+
+        <div class="legend">
+            <span><span class="swatch" style="background:rgba(0,200,120,.80)"></span>QPF (liquid equiv)</span>
+            <span><span class="swatch" style="background:rgba(90,180,255,.85)"></span>Snow (in)</span>
+            <span><span class="swatch" style="background:rgba(255,255,255,.65)"></span>Temp</span>
+            <span><span class="swatch" style="background:rgba(255,255,255,.25)"></span>Freeze line</span>
+        </div>
+
+        <div class="card">
+            <div class="chartWrap">
+                <canvas id="chart"></canvas>
+            </div>
+            <div class="error" id="err"></div>
+        </div>
+    </main>
+
+    <!-- Chart.js -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+
+    <!-- Luxon + Chart.js time adapter -->
+    <script src="https://cdn.jsdelivr.net/npm/luxon@3.4.4/build/global/luxon.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-luxon@1.3.1"></script>
+
+    <script>
+        const { DateTime, Duration } = luxon;
+        const $ = (id) => document.getElementById(id);
+
+        const metaEl = $("meta");
+        const errEl = $("err");
+        const loadBtn = $("loadBtn");
+
+        let chart;
+        let STATE = null; // { tz, place, updateTime, bins, series }
+
+        function setMeta(items) { metaEl.innerHTML = items.map(s => `<div>${s}</div>`).join(""); }
+        function setError(msg) { errEl.textContent = msg || ""; }
+
+        function clampNumber(x, min, max) {
+            if (!Number.isFinite(x)) return null;
+            return Math.max(min, Math.min(max, x));
+        }
+
+        function weekdayLabelLuxonWeekday(n) {
+            return ["", "M", "T", "W", "Th", "F", "Sa", "Su"][n] || "";
+        }
+
+        function parseValidTimeInterval(validTime) {
+            const [startISO, durISO] = String(validTime).split("/");
+            const start = DateTime.fromISO(startISO, { setZone: true });
+            const dur = Duration.fromISO(durISO);
+            const end = start.plus(dur);
+            return { start, end };
+        }
+
+        function uomToInches(value, uom) {
+            if (value == null) return null;
+            const v = Number(value);
+            if (!Number.isFinite(v)) return null;
+            const u = String(uom || "").toLowerCase();
+            if (u.includes("wmoUnit:mm") || u.includes("wmoUnit:kg m-2") || u.includes("wmoUnit:kg%20m-2")) return v / 25.4;
+            if (u.includes("wmoUnit:m")) return v * 39.37007874015748;
+            if (u.includes("wmoUnit:in")) return v;
+            return v / 25.4;
+        }
+
+        function uomToDegF(value, uom) {
+            if (value == null) return null;
+            const v = Number(value);
+            if (!Number.isFinite(v)) return null;
+            const u = String(uom || "").toLowerCase();
+            if (u.includes("wmoUnit:degc")) return (v * 9 / 5) + 32;
+            if (u.includes("wmoUnit:degf")) return v;
+            if (u.includes("wmoUnit:k")) return ((v - 273.15) * 9 / 5) + 32;
+            return (v * 9 / 5) + 32;
+        }
+
+        function wxFlagsFromValueArray(valueArr) {
+            const flags = { rain: false, snow: false, ice: false };
+            if (!Array.isArray(valueArr)) return flags;
+
+            for (const w of valueArr) {
+                const wx = String(w?.weather || "").toLowerCase(); // keep underscores
+                if (!wx) continue;
+
+                if (wx.includes("snow")) flags.snow = true;
+                if (wx.includes("rain") || wx.includes("drizzle")) flags.rain = true;
+
+                if (
+                    wx.includes("freezing_rain") ||
+                    wx.includes("freezing_drizzle") ||
+                    wx.includes("ice_pellets") ||
+                    wx.includes("sleet")
+                ) flags.ice = true;
+            }
+            return flags;
+        }
+
+        function mergeFlags(into, add) {
+            into.rain = into.rain || add.rain;
+            into.snow = into.snow || add.snow;
+            into.ice = into.ice || add.ice;
+        }
+
+        function layerToNumericIntervals(layer, valueToNative) {
+            if (!layer?.values?.length) return [];
+            const uom = layer.uom;
+            return layer.values.map(v => {
+                const { start, end } = parseValidTimeInterval(v.validTime);
+                const native = valueToNative(v.value, uom);
+                return { start, end, value: native };
+            }).filter(it => it.value != null);
+        }
+
+        function layerToWxIntervals(layer) {
+            if (!layer?.values?.length) return [];
+            return layer.values.map(v => {
+                const { start, end } = parseValidTimeInterval(v.validTime);
+                const flags = wxFlagsFromValueArray(v.value);
+                return { start, end, flags };
+            });
+        }
+
+        // Dynamic bins = QPF validTime boundaries (native)
+        function buildBinsFromMasterLayer(masterLayer) {
+            if (!masterLayer?.values?.length) return [];
+            const bins = masterLayer.values.map(v => {
+                const { start, end } = parseValidTimeInterval(v.validTime);
+                return {
+                    startMs: start.toMillis(),
+                    endMs: end.toMillis(),
+                    qpfIn: 0,
+                    snowIn: 0,
+                    tempSum: 0,
+                    tempWeightMs: 0,
+                    wx: { rain: false, snow: false, ice: false }
+                };
+            });
+            bins.sort((a, b) => a.startMs - b.startMs);
+            return bins.filter((b, i) => i === 0 || b.startMs >= bins[i - 1].endMs);
+        }
+
+        function distributeTotalToBins(bins, intervalStartMs, intervalEndMs, totalValue, fieldName) {
+            if (totalValue == null || !(intervalEndMs > intervalStartMs)) return;
+            const span = intervalEndMs - intervalStartMs;
+
+            for (const bin of bins) {
+                const a = Math.max(bin.startMs, intervalStartMs);
+                const b = Math.min(bin.endMs, intervalEndMs);
+                if (b <= a) continue;
+                const frac = (b - a) / span;
+                bin[fieldName] += totalValue * frac;
+            }
+        }
+
+        function distributeAverageToBins(bins, intervalStartMs, intervalEndMs, avgValue, sumField, weightField) {
+            if (avgValue == null || !(intervalEndMs > intervalStartMs)) return;
+            for (const bin of bins) {
+                const a = Math.max(bin.startMs, intervalStartMs);
+                const b = Math.min(bin.endMs, intervalEndMs);
+                if (b <= a) continue;
+                const w = (b - a);
+                bin[sumField] += avgValue * w;
+                bin[weightField] += w;
+            }
+        }
+
+        function distributeWxFlagsToBins(bins, intervalStartMs, intervalEndMs, flags) {
+            if (!(intervalEndMs > intervalStartMs)) return;
+            if (!(flags?.rain || flags?.snow || flags?.ice)) return;
+
+            for (const bin of bins) {
+                const a = Math.max(bin.startMs, intervalStartMs);
+                const b = Math.min(bin.endMs, intervalEndMs);
+                if (b <= a) continue;
+                mergeFlags(bin.wx, flags);
+            }
+        }
+
+        function classifyBin(bin) {
+            const hasAny = (bin.qpfIn > 0) || (bin.snowIn > 0) || bin.wx.rain || bin.wx.snow || bin.wx.ice;
+            if (!hasAny) return "none";
+
+            const tempF = (bin.tempWeightMs > 0) ? (bin.tempSum / bin.tempWeightMs) : null;
+            const snowish = bin.wx.snow || (bin.snowIn > 0);
+            const rainish = bin.wx.rain;
+            const iceish = bin.wx.ice;
+
+            if ((snowish && rainish) || iceish) return "mix";
+            if (snowish) return "snow";
+            if (rainish) return "rain";
+
+            if (tempF != null && tempF <= 31) return "snow";
+            if (tempF != null && tempF >= 34) return "rain";
+            return "mix";
+        }
+
+        function buildSeriesFromBins(bins) {
+            const labels = [];
+            const endMs = [];
+            const qpf = [];
+            const snow = [];
+            const temp = [];
+            const ptype = [];
+
+            for (const b of bins) {
+                labels.push(b.startMs);
+                endMs.push(b.endMs);
+                qpf.push(b.qpfIn);
+                snow.push(b.snowIn);
+
+                const t = (b.tempWeightMs > 0) ? (b.tempSum / b.tempWeightMs) : null;
+                temp.push(t);
+
+                ptype.push(classifyBin(b));
+            }
+            return { labels, endMs, qpf, snow, temp, ptype };
+        }
+
+        function hoursBetween(start, end) {
+            return (end.toMillis() - start.toMillis()) / 36e5;
+        }
+
+        function layerStepStatsHours(layer) {
+            const stats = { min: null, mode: null, counts: {} };
+            if (!layer?.values?.length) return stats;
+
+            let minH = Infinity;
+            const counts = {};
+            for (const v of layer.values) {
+                const { start, end } = parseValidTimeInterval(v.validTime);
+                const h = hoursBetween(start, end);
+                if (!Number.isFinite(h) || h <= 0) continue;
+
+                const key = String(Math.round(h * 1000) / 1000);
+                counts[key] = (counts[key] || 0) + 1;
+                if (h < minH) minH = h;
+            }
+            stats.min = Number.isFinite(minH) ? minH : null;
+            stats.counts = counts;
+
+            let bestK = null, bestC = -1;
+            for (const [k, c] of Object.entries(counts)) {
+                if (c > bestC) { bestC = c; bestK = k; }
+            }
+            stats.mode = bestK ? Number(bestK) : null;
+            return stats;
+        }
+
+        function findStartIndexForMs(series, ms) {
+            for (let i = 0; i < series.labels.length; i++) {
+                if (series.endMs[i] > ms) return i;
+            }
+            return 0;
+        }
+
+        function computeViewWindow() {
+            const { tz, series } = STATE;
+            const horizon = $("horizon").value;
+            const offsetDays = Number($("offsetDays").value) || 0;
+
+            const nowMs = DateTime.now().setZone(tz).toMillis();
+            const startBase = DateTime.fromMillis(nowMs).setZone(tz).plus({ days: offsetDays }).toMillis();
+
+            // default: present+future only
+            let viewMin = Math.max(startBase, series.labels[0]);
+            let viewMax = series.endMs[series.endMs.length - 1];
+
+            if (horizon !== "full") {
+                const h = Number(horizon);
+                viewMax = viewMin + (h * 3600 * 1000);
+                viewMax = Math.min(viewMax, series.endMs[series.endMs.length - 1]);
+            }
+
+            if (!(viewMax > viewMin)) {
+                viewMin = series.labels[0];
+                viewMax = series.endMs[series.endMs.length - 1];
+            }
+            
+            return { viewMin, viewMax };
+        }
+
+
+
+        // bucket-fill: make bars span start->end with no gaps (native variable widths)
+        const BucketFillPlugin = {
+            id: "bucketFill",
+            afterDatasetsUpdate(chart, args, opts) {
+                const series = opts?.series;
+                if (!series?.labels?.length || !series?.endMs?.length) return;
+
+                const x = chart.scales.x;
+                if (!x) return;
+
+                const roles = opts?.roles || ["qpf"];
+                for (const role of roles) {
+                    const di = chart.data.datasets.findIndex(d => d && d._role === role);
+                    if (di < 0) continue;
+
+                    const meta = chart.getDatasetMeta(di);
+                    if (!meta?.data?.length) continue;
+
+                    for (let i = 0; i < meta.data.length; i++) {
+                        const el = meta.data[i];
+                        if (!el) continue;
+
+                        const start = series.labels[i];
+                        const end = series.endMs[i];
+                        if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) continue;
+
+                        const x1 = x.getPixelForValue(start);
+                        const x2 = x.getPixelForValue(end);
+
+                        const left = Math.min(x1, x2);
+                        const right = Math.max(x1, x2);
+
+                        el.x = (left + right) / 2;
+                        el.width = Math.max(0.5, right - left);
+                    }
+                }
+            }
+        };
+
+        // glyphs only (kept minimal, clipped to chart area)
+        const GlyphsPlugin = {
+            id: "glyphs",
+            afterDatasetsDraw(chart, args, opts) {
+                const o = opts || {};
+                if (!o.showGlyphs || !o.series) return;
+
+                const { ctx, chartArea } = chart;
+                if (!chartArea) return;
+
+                const series = o.series;
+                const qpfIdx = chart.data.datasets.findIndex(d => d?._role === "qpf");
+                const meta0 = (qpfIdx >= 0) ? chart.getDatasetMeta(qpfIdx) : null;
+                if (!meta0?.data?.length) return;
+
+                ctx.save();
+                ctx.beginPath();
+                ctx.rect(chartArea.left, chartArea.top, chartArea.right - chartArea.left, chartArea.bottom - chartArea.top);
+                ctx.clip();
+
+                ctx.fillStyle = "rgba(255,255,255,0.85)";
+                ctx.textAlign = "center";
+                ctx.textBaseline = "bottom";
+                ctx.font = "12px system-ui, -apple-system, Segoe UI, Roboto, sans-serif";
+
+                for (let i = 0; i < meta0.data.length; i++) {
+                    const barEl = meta0.data[i];
+                    if (!barEl) continue;
+
+                    const q = series.qpf[i] || 0;
+                    const s = series.snow[i] || 0;
+                    if (q <= 0 && s <= 0) continue;
+
+                    const p = series.ptype[i];
+                    if (p === "none") continue;
+
+                    const g = (p === "rain") ? "R" : (p === "snow") ? "S" : "M";
+                    const xC = barEl.x;
+                    if (xC < chartArea.left || xC > chartArea.right) continue;
+
+                    const yT = barEl.y;
+                    const yText = Math.max(chartArea.top + 12, yT - 2);
+                    ctx.fillText(g, xC, yText);
+                }
+
+                ctx.restore();
+            }
+        };
+
+        const NowLinePlugin = {
+            id: "nowLine",
+            beforeDatasetsDraw(chart, args, opts) {
+                const { ctx, chartArea, scales } = chart;
+                if (!chartArea) return;
+
+                const x = scales.x;
+                if (!x) return;
+
+                const tz = opts?.timeZone || "UTC";
+                const nowMs = DateTime.now().setZone(tz).toMillis();
+
+                if (!(nowMs >= x.min && nowMs <= x.max)) return;
+
+                const px = x.getPixelForValue(nowMs);
+
+                ctx.save();
+                ctx.beginPath();
+                ctx.strokeStyle = opts?.color || "rgba(255,80,80,0.95)";
+                ctx.lineWidth = 2;
+                ctx.moveTo(px, chartArea.top);
+                ctx.lineTo(px, chartArea.bottom);
+                ctx.stroke();
+                ctx.restore();
+            }
+        };
+
+        const MidnightLinesPlugin = {
+            id: "midnightLines",
+            beforeDatasetsDraw(chart, args, opts) {
+                const { ctx, chartArea, scales } = chart;
+                if (!chartArea) return;
+
+                const x = scales.x;
+                if (!x) return;
+
+                const tz = opts?.timeZone || "UTC";
+                const min = x.min, max = x.max;
+                if (!Number.isFinite(min) || !Number.isFinite(max) || max <= min) return;
+
+                let day = DateTime.fromMillis(min).setZone(tz).startOf("day").plus({ days: 1 });
+                const endDay = DateTime.fromMillis(max).setZone(tz).startOf("day").plus({ days: 1 });
+
+                ctx.save();
+                ctx.strokeStyle = opts?.color || "rgba(255,255,255,0.28)";
+                ctx.lineWidth = 1;
+
+                while (day < endDay) {
+                    const ms = day.toMillis();
+                    if (ms > min && ms < max) {
+                        const px = x.getPixelForValue(ms);
+                        ctx.beginPath();
+                        ctx.moveTo(px, chartArea.top);
+                        ctx.lineTo(px, chartArea.bottom);
+                        ctx.stroke();
+                    }
+                    day = day.plus({ days: 1 });
+                }
+
+                ctx.restore();
+            }
+        };
+
+        const HourTickMarksPlugin = {
+            id: "hourTickMarks",
+            afterDraw(chart, args, opts) {
+                const o = opts || {};
+                if (typeof isDailyMode === "function" && isDailyMode()) return; // no hour ticks in daily mode
+
+                const tz = o.timeZone || "UTC";
+                const { ctx, chartArea, scales } = chart;
+                if (!chartArea) return;
+
+                const x = scales.x;
+                if (!x || !Number.isFinite(x.min) || !Number.isFinite(x.max)) return;
+
+                const minMs = x.min;
+                const maxMs = x.max;
+
+                // first hour boundary at/after minMs (in local tz)
+                let dt = luxon.DateTime.fromMillis(minMs).setZone(tz).startOf("hour");
+                if (dt.toMillis() < minMs) dt = dt.plus({ hours: 1 });
+
+                const tickLen = Number(o.tickLength ?? 7);
+                const stroke = o.color || "rgba(255,255,255,0.28)";
+                const lw = Number(o.lineWidth ?? 1);
+
+                ctx.save();
+                // draw inside the plot area so it never touches axis labels
+                ctx.beginPath();
+                ctx.rect(chartArea.left, chartArea.top, chartArea.right - chartArea.left, chartArea.bottom - chartArea.top);
+                ctx.clip();
+
+                ctx.strokeStyle = stroke;
+                ctx.lineWidth = lw;
+
+                for (; dt.toMillis() <= maxMs; dt = dt.plus({ hours: 1 })) {
+                    const t = dt.toMillis();
+                    const px = x.getPixelForValue(t);
+                    if (px < chartArea.left || px > chartArea.right) continue;
+
+                    ctx.beginPath();
+                    ctx.moveTo(px, chartArea.bottom);
+                    ctx.lineTo(px, chartArea.bottom - tickLen);
+                    ctx.stroke();
+                }
+
+                ctx.restore();
+            }
+        };
+
+        Chart.register(BucketFillPlugin, GlyphsPlugin, NowLinePlugin, HourTickMarksPlugin, MidnightLinesPlugin);
+
+        function applyAxisMinsForWindow(viewMin, viewMax) {
+            if (!chart || !STATE) return;
+
+            const { series } = STATE;
+
+            // determine if any snow appears in the current window
+            let maxSnow = 0;
+            let maxQpf = 0;
+
+            for (let i = 0; i < series.labels.length; i++) {
+                const s = series.labels[i], e = series.endMs[i];
+                if (e <= viewMin) continue;
+                if (s >= viewMax) break;
+
+                maxSnow = Math.max(maxSnow, series.snow[i] || 0);
+                maxQpf = Math.max(maxQpf, series.qpf[i] || 0);
+            }
+
+            // QPF axis: at least 10" when no snow; otherwise let it autoscale
+            const snowPresent = maxSnow > 0;
+            if (snowPresent) {
+                chart.options.scales.y.suggestedMax = undefined;
+            } else {
+                chart.options.scales.y.suggestedMax = Math.max(10, maxQpf);
+            }
+
+        }
+
+        function updateChartWindow() {
+            if (!chart || !STATE) return;
+
+            const { viewMin, viewMax } = computeViewWindow();
+
+            chart.options.scales.x.min = viewMin;
+            chart.options.scales.x.max = viewMax;
+
+            // freeze line pinned to window
+            const freezeDs = chart.data.datasets.find(d => d?._role === "freeze");
+            if (freezeDs) {
+                freezeDs.data = [{ x: viewMin, y: 32 }, { x: viewMax, y: 32 }];
+            }
+
+            // snow line toggle
+            const snowDs = chart.data.datasets.find(d => d?._role === "snow");
+            if (snowDs) {
+                snowDs.hidden = false;
+            }
+
+            // glyphs toggle
+            chart.options.plugins.glyphs.showGlyphs = $("showGlyphs").checked;
+
+            applyAxisMinsForWindow(viewMin, viewMax);
+            chart.update("none");
+        }
+
+        function getBucketValue() {
+            const el = document.getElementById("bucket");
+            return el ? el.value : "auto";   // "auto" when the control is removed
+        }
+
+        function isDailyMode() {
+            return getBucketValue() === "day";
+        }
+
+        function applyViewWindow(recalcWindow = false) {
+            if (!chart || !STATE) return;
+
+            // Toggles that should NOT move the window
+            const glyphEl = $("showGlyphs");
+            if (chart.options.plugins?.glyphs) {
+                chart.options.plugins.glyphs.showGlyphs = glyphEl ? glyphEl.checked : true;
+            }
+
+            // IMPORTANT: read the CURRENT window from the live scales (not options)
+            let viewMin = chart.scales?.x?.min;
+            let viewMax = chart.scales?.x?.max;
+
+            const needCompute =
+                recalcWindow ||
+                !Number.isFinite(viewMin) ||
+                !Number.isFinite(viewMax);
+
+            if (needCompute) {
+                const w = computeViewWindow(); // uses horizon + offsetDays
+                viewMin = w.viewMin;
+                viewMax = w.viewMax;
+
+                chart.options.scales.x.min = viewMin;
+                chart.options.scales.x.max = viewMax;
+            } else {
+                // keep options synced to what user is currently seeing
+                chart.options.scales.x.min = viewMin;
+                chart.options.scales.x.max = viewMax;
+            }
+
+            // ALWAYS keep xDay synced to whatever window is actually in use
+            if (chart.options.scales.xDay) {
+                chart.options.scales.xDay.min = viewMin;
+                chart.options.scales.xDay.max = viewMax;
+                // you have no bucket UI now; xDay should just stay on
+                chart.options.scales.xDay.display = true;
+            }
+
+            // Freeze line pinned to the CURRENT window
+            const freezeDs = chart.data.datasets.find(d => d?._role === "freeze");
+            if (freezeDs) {
+                freezeDs.data = [{ x: viewMin, y: 32 }, { x: viewMax, y: 32 }];
+            }
+
+            applyAxisMinsForWindow(viewMin, viewMax);
+            chart.update("none");
+        }
+
+        // Optional: keep your newer name too (so old calls keep working)
+        function updateChartWindow(recalcWindow = false) {
+            applyViewWindow(recalcWindow);
+        }
+
+
+        function makeChart() {
+            const ctx = $("chart").getContext("2d");
+            if (chart) chart.destroy();
+
+            const { tz, place, series } = STATE;
+            const { viewMin, viewMax } = computeViewWindow();
+
+            chart = new Chart(ctx, {
+                data: {
+                    labels: series.labels,
+                    datasets: [
+                        {
+                            _role: "qpf",
+                            type: "bar",
+                            label: "QPF (liquid equiv, in)",
+                            yAxisID: "y",
+                            parsing: false,
+                            grouped: false,
+                            categoryPercentage: 1.0,
+                            barPercentage: 1.0,
+                            data: series.qpf.map((y, i) => ({ x: series.labels[i], y })),
+                            backgroundColor: "rgba(0,200,120,0.75)",
+                            borderWidth: 0,
+                            order: 1
+                        },
+                        {
+                            _role: "snow",
+                            type: "bar",
+                            label: "Snow (in)",
+                            yAxisID: "y",
+                            parsing: false,
+                            grouped: false,
+                            categoryPercentage: 1.0,
+                            barPercentage: 1.0,
+                            data: series.snow.map((y, i) => ({ x: series.labels[i], y: (y > 0 ? y : null) })),
+                            backgroundColor: "rgba(90,180,255,0.75)",
+                            borderWidth: 0,
+                            order: 2
+                        },
+                        {
+                            _role: "temp",
+                            type: "line",
+                            label: "Temp (°F)",
+                            data: series.temp.map((y, i) => ({ x: series.labels[i], y })),
+                            parsing: false,
+                            yAxisID: "y1",
+                            tension: 0.25,
+                            pointRadius: 0,
+                            spanGaps: true,
+                            borderWidth: 2,
+
+                            // NEW: color each segment by freezing threshold
+                            segment: {
+                                borderColor: (ctx) => {
+                                    const y0 = ctx.p0?.parsed?.y;
+                                    const y1 = ctx.p1?.parsed?.y;
+                                    if (!Number.isFinite(y0) || !Number.isFinite(y1)) return "rgba(255,255,255,0.90)";
+
+                                    // If both ends are >= 32 => red; if both < 32 => blue.
+                                    // If it crosses 32 within the segment, pick based on midpoint (simple, stable).
+                                    const mid = (y0 + y1) / 2;
+                                    return (mid >= 32) ? "rgba(255,80,80,0.95)" : "rgba(90,180,255,0.95)";
+                                }
+                            },
+
+                            order: 3
+                        },
+                        {
+                            _role: "freeze",
+                            type: "line",
+                            label: "Freezing (32°F)",
+                            yAxisID: "y1",
+                            parsing: false,
+                            pointRadius: 0,
+                            borderWidth: 2,
+                            borderDash: [6, 6],
+                            borderColor: "rgba(255,255,255,.55)",
+                            data: [{ x: viewMin, y: 32 }, { x: viewMax, y: 32 }]
+                        }
+                    ]
+                },
+                options: {
+                    animation: false,
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    adapters: { date: { zone: tz } },
+                    interaction: { mode: "index", intersect: false },
+
+                    plugins: {
+                        title: { display: true, text: `NWS Forecast Grid: ${place} (${tz})` },
+                        bucketFill: { series, roles: ["qpf", "snow"] },
+                        glyphs: { showGlyphs: $("showGlyphs").checked, series },
+                        nowLine: { timeZone: tz },
+                        midnightLines: { timeZone: tz, color: "rgba(255,255,255,0.28)" },
+                        hourTickMarks: { timeZone: tz, tickLength: 7, color: "rgba(255,255,255,0.28)", lineWidth: 1 },
+                        tooltip: {
+                            callbacks: {
+                                title: (items) => {
+                                    if (!items?.length) return "";
+                                    const idx = items[0].dataIndex;
+                                    const s = DateTime.fromMillis(series.labels[idx]).setZone(tz);
+                                    const e = DateTime.fromMillis(series.endMs[idx]).setZone(tz);
+                                    const day = weekdayLabelLuxonWeekday(s.weekday);
+                                    const sStr = s.toFormat("h").replace(/^0/, "") + s.toFormat("a").toLowerCase();
+                                    const eStr = e.toFormat("h").replace(/^0/, "") + e.toFormat("a").toLowerCase();
+                                    return `${day} ${s.toFormat("LLL d")}  ${sStr}–${eStr}`;
+                                },
+                                afterBody: (items) => {
+                                    if (!items?.length) return "";
+                                    const idx = items[0].dataIndex;
+                                    return `Type: ${series.ptype[idx]}`;
+                                }
+                            }
+                        },
+                        legend: { display: false }
+                    },
+
+                    scales: {
+                        x: {
+                            type: "time",
+                            min: viewMin,
+                            max: viewMax,
+                            time: { unit: "hour", stepSize: 1 },
+                            grid: { drawOnChartArea: false, drawTicks: true, tickLength: 6 },
+                            ticks: {
+                                color: "white",
+                                maxRotation: 0,
+                                autoSkip: false,
+                                callback: (value) => {
+                                    const ms = Number(value);
+                                    if (!Number.isFinite(ms)) return "";
+                                    const dt = DateTime.fromMillis(ms).setZone(tz);
+                                    return (dt.hour % 2 === 1) ? dt.toFormat("ha").toLowerCase() : "";
+                                }
+                            }
+                        },
+
+                        xDay: {
+                            type: "time",
+                            min: viewMin,
+                            max: viewMax,
+                            position: "bottom",
+                            weight: 2,
+                            display: true,
+                            time: { unit: "day", stepSize: 1, round: "day" },
+                            grid: { drawOnChartArea: false },
+                            ticks: {
+                                color: "white",
+                                maxRotation: 0,
+                                autoSkip: true,
+                                padding: 6,
+                                callback: (value) => {
+                                    const ms = Number(value);
+                                    if (!Number.isFinite(ms)) return "";
+                                    const dt = DateTime.fromMillis(ms).setZone(tz);
+                                    return weekdayLabelLuxonWeekday(dt.weekday);
+                                }
+                            }
+                        },
+
+                        y: {
+                            position: "left",
+                            beginAtZero: true,
+                            title: { display: true, text: "Precipitation (inches)", color: "white" },
+                            ticks: { color: "white" }
+                        },
+
+                        y1: {
+                            position: "right",
+                            grid: { drawOnChartArea: false },
+                            title: { display: true, text: "Temperature (°F)", color: "white" },
+                            ticks: { color: "white", callback: (v) => `${Math.round(v)}°` }
+                        }
+                    }
+                }
+
+            });
+
+            // finalize sizes + widths once layout is stable
+            requestAnimationFrame(() => {
+                if (!chart) return;
+                chart.resize();
+                applyViewWindow(true);
+            });
+        }
+
+        async function fetchGeoJson(url) {
+            const res = await fetch(url, { headers: { "Accept": "application/geo+json" } });
+            if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
+            return res.json();
+        }
+
+        async function load() {
+            setError("");
+            loadBtn.disabled = true;
+
+            try {
+                const lat = clampNumber(Number($("lat").value), -90, 90);
+                const lon = clampNumber(Number($("lon").value), -180, 180);
+                if (lat == null || lon == null) throw new Error("Invalid lat/lon.");
+
+                setMeta([`Loading: <code>${lat.toFixed(4)}, ${lon.toFixed(4)}</code>`]);
+
+                const pointsUrl = `https://api.weather.gov/points/${lat.toFixed(4)},${lon.toFixed(4)}`;
+                const points = await fetchGeoJson(pointsUrl);
+
+                const p = points.properties || {};
+                const gridUrl = p.forecastGridData;
+                const tz = p.timeZone || "UTC";
+                const rel = p.relativeLocation?.properties;
+                const place = rel ? `${rel.city}, ${rel.state}` : `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
+
+                if (!gridUrl) throw new Error("No forecastGridData URL returned from /points.");
+
+                const grid = await fetchGeoJson(gridUrl);
+                const g = grid.properties || {};
+                const updateTime = g.updateTime || "(unknown)";
+
+                const qpfLayer = g.quantitativePrecipitation;
+                if (!qpfLayer?.values?.length) throw new Error("No quantitativePrecipitation data available.");
+
+                const tempLayer = g.temperature;
+                const snowLayer = g.snowfallAmount;
+                const wxLayer = g.weather;
+
+                const qpfIntervals = layerToNumericIntervals(qpfLayer, (val, uom) => uomToInches(val, uom));
+                const tempIntervals = layerToNumericIntervals(tempLayer, (val, uom) => uomToDegF(val, uom));
+                const snowIntervals = layerToNumericIntervals(snowLayer, (val, uom) => uomToInches(val, uom));
+                const wxIntervals = layerToWxIntervals(wxLayer);
+
+                // Dynamic buckets from QPF layer
+                const bins = buildBinsFromMasterLayer(qpfLayer);
+
+                // QPF into bins (distribution handles any mismatch safely)
+                for (const it of qpfIntervals) {
+                    distributeTotalToBins(bins, it.start.toMillis(), it.end.toMillis(), it.value, "qpfIn");
+                }
+
+                // Snow, Temp, Wx into same bins
+                for (const it of snowIntervals) {
+                    distributeTotalToBins(bins, it.start.toMillis(), it.end.toMillis(), it.value, "snowIn");
+                }
+                for (const it of tempIntervals) {
+                    distributeAverageToBins(bins, it.start.toMillis(), it.end.toMillis(), it.value, "tempSum", "tempWeightMs");
+                }
+                for (const it of wxIntervals) {
+                    distributeWxFlagsToBins(bins, it.start.toMillis(), it.end.toMillis(), it.flags);
+                }
+
+                const series = buildSeriesFromBins(bins);
+
+                STATE = { tz, place, updateTime, bins, series };
+
+                const qpfStats = layerStepStatsHours(qpfLayer);
+                const totalQpf = series.qpf.reduce((s, v) => s + (v || 0), 0);
+
+                setMeta([
+                    `Location: <code>${place}</code> (<code>${tz}</code>)`,
+                    `Grid updateTime: <code>${updateTime}</code>`,
+                    `Native QPF interval (mode): <code>${qpfStats.mode ?? "?"} h</code> (min: <code>${qpfStats.min ?? "?"} h</code>)`,
+                    `Bins (native): <code>${series.labels.length}</code>`,
+                    `Total QPF (full range): <code>${totalQpf.toFixed(2)} in</code>`
+                ]);
+
+                makeChart();
+            } catch (e) {
+                setError(String(e?.stack || e?.message || e));
+                setMeta([]);
+                STATE = null;
+                if (chart) chart.destroy();
+                chart = null;
+            } finally {
+                loadBtn.disabled = false;
+            }
+        }
+
+        $("loadBtn").addEventListener("click", load);
+        $("horizon").addEventListener("change", () => applyViewWindow(true));
+        $("offsetDays").addEventListener("change", () => applyViewWindow(true));
+        $("showGlyphs").addEventListener("change", () => applyViewWindow(false));
+        load();
+    </script>
+</body>
+
+</html>
